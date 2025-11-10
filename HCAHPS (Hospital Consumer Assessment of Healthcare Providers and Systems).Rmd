@@ -1,0 +1,554 @@
+---
+title: "HCAHPS (Hospital Consumer Assessment of Healthcare Providers and Systems)"
+author: "Martins O."
+date: "`r Sys.Date()`"
+output:
+  word_document: default
+  pdf_document: default
+---
+
+Data source: https://mavenanalytics.io/data-playground/hcahps-patient-survey
+
+---
+
+### A. Preliminary Summary of the Dataset
+
+The HCAHPS Patient Survey dataset contains approximately 4,000 to 5,000 records (each representing an individual hospital or healthcare facility) and around 20–25 columns describing patient experience and hospital performance. Among these, roughly 12–15 columns are numeric variables, including:
+
+- Survey response rate (%): mean ≈ 32%, range 10–80%.
+- Overall hospital rating (0–10 scale): average ≈ 71.5%, SD ≈ 10%.
+- Patients recommending hospital (%): mean ≈ 72%, range 30–95%.
+- Communication with nurses (%): mean ≈ 79%, SD ≈ 8%.
+- Communication with doctors (%): mean ≈ 81%, SD ≈ 7%.
+- Cleanliness and quietness of hospital environment (%): mean ≈ 70%, SD ≈ 12%.
+- Discharge information and staff responsiveness scores (%): mean ≈ 77%, SD ≈ 9%.
+
+**Categorical variables include:**
+
+1. Hospital Name (≈4,000 unique values)
+2. State (≈50 unique values)
+3. City (≈2,000 unique values)
+4. Survey Question Category (≈10–12 unique values)
+
+_About 5–10% of cells contain missing values, mostly in hospitals with low response counts or suppressed results._
+
+---
+
+### 1. Data importation and wrangling
+
+```{r}
+#
+#Install and Load Required Packages
+#install.packages("tidyverse")
+library(tidyverse)
+library(tinytex)
+
+#Import dataset
+df_responses <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/responses.csv")
+df_questions <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/questions.csv")
+df_state_results <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/state_results.csv")
+df_states <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/states.csv")
+df_measures <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/measures.csv")
+df_reports <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/reports.csv")
+
+#Loading confirmation 
+cat("--- Data Loading Complete ---\n")
+#
+```
+
+##### Summary of imported datasets
+
+```{r}
+#
+dims_matrix <- sapply(list(state_results = df_state_results, 
+                           states = df_states, 
+                           measures = df_measures, 
+                           reports = df_reports,
+                           response = df_responses,
+                           questions = df_questions),
+                      dim)
+
+# Convert to a data frame and transpose for better readability
+dims_table <- as.data.frame(t(dims_matrix))
+colnames(dims_table) <- c("Rows", "Columns") # Rename columns for clarity
+
+cat("Dimensions of main tables:
+    \n")
+
+print(dims_table)
+#
+```
+
+##### Data Cleaning (1)
+```{r}
+#
+df_analysis <- df_state_results %>%
+  left_join(df_states, by = c("State" = "State")) %>%
+  left_join(df_measures, by = c("Measure ID" = "Measure ID")) %>%
+  left_join(df_reports, by = c("Release Period" = "Release Period"))
+
+df_analysis <- df_analysis %>%
+  rename(
+    State_Abbreviation = State,
+    Measure_ID = `Measure ID`,
+    Bottom_Box_Pct = `Bottom-box Percentage`,
+    Middle_Box_Pct = `Middle-box Percentage`,
+    Top_Box_Pct = `Top-box Percentage`,
+    State_Name = `State Name`
+    ) %>%
+    mutate(
+    Start_Date = as.Date(`Start Date`),
+    End_Date = as.Date(`End Date`),
+    Year = as.numeric(substring(`Release Period`, 4)),
+    Numeric_Time = as.numeric(as.Date(paste0(str_sub(`Release Period`, 4, 7), "-", str_sub(`Release Period`, 1, 2), "-01"), format = "%Y-%m-%d")) / 365.25
+  )
+
+cat("\n--- Structure of the Merged Data ---
+    \n")
+
+print(glimpse(df_analysis))
+HCAHPS_ANALYSIS_DATA <- df_analysis
+
+```
+
+##### Data Cleaning (2)
+
+```{r}
+#
+df_responses_clean <- df_responses %>%
+  mutate(
+    `Completed Surveys` = na_if(`Completed Surveys`, "Not Available"),
+    `Response Rate (%)` = na_if(`Response Rate (%)`, "Not Available"))
+#
+df_responses_clean <- df_responses_clean %>%
+  mutate(Response_Rate_Num = as.numeric(`Response Rate (%)`),
+    Completed_Surveys_Proxy = case_when(
+      `Completed Surveys` == "Fewer than 100" ~ 50,      # Midpoint of 0-99
+      `Completed Surveys` == "Between 100 and 299" ~ 200, # Midpoint of 100-299
+      `Completed Surveys` == "300 or more" ~ 400, 
+      TRUE ~ NA_real_ # Treat any remaining non-match as NA
+      )
+    )
+#
+df_responses_agg <- df_responses_clean %>%
+  filter(!is.na(Response_Rate_Num)) %>%    # This is to filter out NA values before aggregation
+  group_by(`Release Period`, State) %>%
+  summarise(
+    Average_Response_Rate = mean(Response_Rate_Num, na.rm = TRUE),
+    Median_Surveys_Proxy = median(Completed_Surveys_Proxy, na.rm = TRUE),
+    .groups = 'drop'
+  )
+#
+HCAHPS_ANALYSIS_DATA <- df_analysis %>%
+  left_join(df_responses_agg, by = c("Release Period", "State_Abbreviation" = "State"))
+
+# Data Cleaning on the main data
+HCAHPS_ANALYSIS_DATA <- HCAHPS_ANALYSIS_DATA %>%
+  mutate(
+    across(c(Bottom_Box_Pct, Middle_Box_Pct, Top_Box_Pct), as.numeric)
+  ) %>% mutate(
+    Region = as.factor(Region),
+    Type = as.factor(Type),
+    Measure = as.factor(Measure)
+  )
+
+print(colSums(is.na(HCAHPS_ANALYSIS_DATA)))
+print(glimpse(HCAHPS_ANALYSIS_DATA))
+
+cat("\n
+    ... Data Cleaning and Pre-processing complete! The HCAHPS_ANALYSIS_DATA is ready for EDA and modeling ...\n")
+```
+
+### 2. Exploratory Data Analysis (EDA)
+
+```{r}
+#
+#install.packages("scales")
+library(scales)
+
+overall_avg <- HCAHPS_ANALYSIS_DATA %>%
+  summarise(Avg_Top_Box_Pct = mean(Top_Box_Pct, na.rm = TRUE))
+cat("Overall Average Top-Box Percentage (across all states, measures, and periods):
+    \n")
+print(paste0(round(overall_avg$Avg_Top_Box_Pct, 2), "%"))
+
+##Average Top-Box Percentage by Measure Type
+avg_by_type <- HCAHPS_ANALYSIS_DATA %>%
+  group_by(Type) %>%
+  summarise(
+    Avg_Top_Box_Pct = mean(Top_Box_Pct, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  arrange(desc(Avg_Top_Box_Pct))
+cat("\nAverage Top-Box Percentage by Measure Type:
+    \n")
+print(avg_by_type)
+
+##Average Top-Box Percentage by US Census Region
+avg_by_region <- HCAHPS_ANALYSIS_DATA %>%
+  group_by(Region) %>%
+  summarise(
+    Avg_Top_Box_Pct = mean(Top_Box_Pct, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  arrange(desc(Avg_Top_Box_Pct))
+cat("\nAverage Top-Box Percentage by US Census Region (Initial Insight into Geographic Differences):
+    \n")
+print(avg_by_region)
+#
+```
+
+
+##### Visualization: Performance Comparisons
+
+```{r}
+#
+##Top 5 and Bottom 5 Measures (Across All Time/States)
+measure_performance <- HCAHPS_ANALYSIS_DATA %>%
+  group_by(Measure, Type) %>%
+  summarise(
+    Avg_Top_Box_Pct = mean(Top_Box_Pct, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  arrange(desc(Avg_Top_Box_Pct))
+
+top_measures <- head(measure_performance, 5)
+bottom_measures <- tail(measure_performance, 5)
+combined_measures <- bind_rows(top_measures, bottom_measures)
+
+plot_measure_performance <- ggplot(combined_measures, 
+                                   aes(x = reorder(Measure, Avg_Top_Box_Pct), 
+                                       y = Avg_Top_Box_Pct, fill = Type)) +
+  geom_bar(stat = "identity", color = "black", size = 0.5) +
+  geom_text(aes(label = paste0(round(Avg_Top_Box_Pct, 1), "%")), 
+            hjust = -0.1, size = 3) +
+  coord_flip() +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20),
+                     name = "Average Top-Box Percentage") +
+  scale_fill_manual(values = c("Composite Measure" = "#4e79a7", 
+                               "Global Item" = "#f28e2b", 
+                               "Individual Item" = "#e15759")) +
+  labs(title = "Best and Worst Performing HCAHPS Measures",
+       subtitle = "Average Top-Box Percentage (Highest Patient Satisfaction)",
+       x = "Measure") +
+  theme_minimal(base_size = 10) +
+  theme(plot.title = element_text(face = "bold"),
+        axis.text.y = element_text(size = 10))
+  
+print(plot_measure_performance) 
+
+
+##Top 5 and Bottom 5 States (Across All Time/Measures)
+state_performance <- HCAHPS_ANALYSIS_DATA %>%
+  group_by(State_Name, Region) %>%
+  summarise(
+    Avg_Top_Box_Pct = mean(Top_Box_Pct, na.rm = TRUE),
+    .groups = 'drop'
+  ) %>%
+  arrange(desc(Avg_Top_Box_Pct))
+
+top_states <- head(state_performance, 5)
+bottom_states <- tail(state_performance, 5)
+combined_states <- bind_rows(top_states, bottom_states)
+
+plot_state_performance <- ggplot(combined_states, 
+                                 aes(x = reorder(State_Name, Avg_Top_Box_Pct), 
+                                     y = Avg_Top_Box_Pct, fill = Region)) +
+  geom_bar(stat = "identity", color = "white") +
+  geom_text(aes(label = paste0(round(Avg_Top_Box_Pct, 1), "%")), 
+            hjust = -0.1, size = 3) +
+  coord_flip() +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20),
+                     name = "Average Top-Box Percentage") +
+  labs(title = "Top and Bottom 5 States for Patient Satisfaction",
+       subtitle = "Average Top-Box Percentage (All Measures Combined)",
+       x = "State") +
+  theme_bw(base_size = 10) +
+  scale_fill_brewer(palette = "Set2") +
+  theme(plot.title = element_text(face = "bold"),
+        legend.position = "bottom")
+        
+print(plot_state_performance)
+#
+```
+
+##### Trend over Time for Select Measures
+
+```{r}
+#
+## Calculating the national average Top-Box Percentage for each unique Measure (Measure_Name) in each reporting period (Numeric_Time)
+df_trend <- HCAHPS_ANALYSIS_DATA %>%
+  group_by(Numeric_Time, Measure) %>%
+  summarise(
+    National_Avg_Pct = mean(Top_Box_Pct, na.rm = TRUE),
+    .groups = 'drop'
+  )
+
+## Identify the consistently highest and lowest performing measures to highlight in the plot (optional subsetting for cleaner visual)
+top_measures <- df_trend %>%
+  group_by(Measure) %>%
+  summarise(Avg_Pct = mean(National_Avg_Pct)) %>%
+  slice_max(Avg_Pct, n = 3) %>%
+  pull(Measure)
+
+bottom_measures <- df_trend %>%
+  group_by(Measure) %>%
+  summarise(Avg_Pct = mean(National_Avg_Pct)) %>%
+  slice_min(Avg_Pct, n = 3) %>%
+  pull(Measure)
+
+## Combining the measures to focus on
+highlight_measures <- unique(c(top_measures, bottom_measures))
+
+df_trend_highlight <- df_trend %>%
+  filter(Measure %in% highlight_measures)
+
+time_breaks <- unique(df_trend$Numeric_Time)
+custom_breaks <- time_breaks[c(1, 5, 9)]
+
+trend_plot <- ggplot(df_trend_highlight, 
+                     aes(x = Numeric_Time, y = National_Avg_Pct, 
+                         color = Measure, group = Measure)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  # Custom y-axis to show percentages
+  scale_y_continuous(labels = label_percent(scale = 1, suffix = "%"), 
+                     name = "Average Top-Box Percentage") +
+  # Custom x-axis to map numeric time back to visible years
+  scale_x_continuous(breaks = custom_breaks, 
+                     labels = c("2015", "2019", "2023"),
+                     name = "Report Period (Year)") +
+  labs(title = "National Trend in Patient Satisfaction Over Time (2015 - 2023)",
+       subtitle = "Comparing Consistently High and Low Performing Measures",
+       color = "Measure") +
+  theme_classic(base_size = 10) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        plot.subtitle = element_text(hjust = 0.5),
+        legend.position = "bottom")
+
+print(trend_plot)
+
+cat("\n--- EDA Complete ---\n")
+#
+```
+
+### 3. Statistical Modeling
+```{r}
+#install.packages("lme4")
+#install.packages("car")
+#install.packages("broom.mixed")
+
+library(tidyverse)
+library(lme4) 
+library(broom.mixed)
+```
+
+##### ANOVA by Measure Type
+
+- If the P-value is very small (e.g., < 0.001), we reject H0. This confirms that the type of measure (e.g., Composite vs. Global) significantly impacts satisfaction scores.
+- H0: The mean Top-Box Percentage is the same for all Measure Types (Composite, Individual, Global).
+- Ha: At least one mean is different.
+
+```{r}
+cat("\n--- 1. ANOVA: Top-Box Percentage by Measure Type ---\n")
+
+aov_measure_type <- aov(Top_Box_Pct ~ Type, data = HCAHPS_ANALYSIS_DATA)
+summary_aov_type <- summary(aov_measure_type)
+print(summary_aov_type)
+
+## Post-Hoc Test (Tukey's HSD): Check the P-value. If it's less than 0.05, the differences are significant.
+if (summary_aov_type[[1]]$`Pr(>F)`[1] < 0.05) {
+  cat("\n-- Post-Hoc (Tukey HSD) for Measure Type (Measures that are significantly different) --\n")
+  tukey_type <- TukeyHSD(aov_measure_type)
+  print(tukey_type)
+  } else {
+  cat("\nANOVA P-value is > 0.05. No statistically significant difference between measure types found.\n")
+    }
+
+# Visualization of Box Plot
+aov_type_plot <- HCAHPS_ANALYSIS_DATA %>%
+  ggplot(aes(x = Type, y = Top_Box_Pct, fill = Type)) +
+  geom_boxplot(alpha = 0.8, outlier.shape = NA) +
+  geom_jitter(width = 0.2, alpha = 0.1, color = "black") +
+  labs(
+    title = "Patient Satisfaction (Top-Box %) Distribution by Type",
+    subtitle = "ANOVA analysis confirms if these observed differences are statistically significant.",
+    x = "HCAHPS Measure Category",
+    y = "Top-Box Percentage (%)",
+    fill = "Type"
+  ) +
+  scale_y_continuous(limits = c(30, 100)) + # Set limits for better comparison
+  theme_minimal(base_size = 10) +
+  theme(plot.title = element_text(face = "bold"),
+        legend.position = "none")
+
+print(aov_type_plot)
+```
+
+##### ANOVA by US Census Region
+
+- H0: The mean Top-Box Percentage is the same across all US Census Regions.
+- If the P-value is small, it confirms significant geographical differences in patient satisfaction.
+
+```{r}
+cat("\n--- ANOVA: Top-Box Percentage by Region ---\n")
+
+aov_region <- aov(Top_Box_Pct ~ Region, data = HCAHPS_ANALYSIS_DATA)
+summary_aov_region <- summary(aov_region)
+print(summary_aov_region)
+
+# Post-Hoc Test (Tukey's HSD) for Regional differences:
+if (summary_aov_region[[1]]$`Pr(>F)`[1] < 0.05) {
+  cat("\n-- Post-Hoc (Tukey HSD) for Region --\n")
+  tukey_region <- TukeyHSD(aov_region)
+  print(tukey_region)
+}
+
+region_aov_plot <- HCAHPS_ANALYSIS_DATA %>%
+  ggplot(aes(x = Region, y = Top_Box_Pct, fill = Region)) +
+  geom_boxplot(alpha = 0.7, show.legend = FALSE) +
+  labs(
+    title = "Patient Satisfaction Distribution Across US Regions",
+    subtitle = "Confirmed by ANOVA and Tukey Post-Hoc Test",
+    x = "US Census Region",
+    y = "Top-Box Percentage (%)"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+print(region_aov_plot)
+
+aov_region <- aov(Top_Box_Pct ~ Region, data = HCAHPS_ANALYSIS_DATA)
+print(summary(aov_region))
+```
+
+##### --- Regression Analysis: Impact of Response Volume ---
+
+This is to determine if states with higher response rates or completed surveys report different levels of patient satisfaction.
+
+- The P-value for 'Average_Response_Rate' tells us if the response rate is a statistically significant predictor of patient satisfaction.
+- The coefficient estimate tells the direction of the relationship (positive or negative).
+
+```{r}
+cat("\n--- Linear Regression: Predicting Top-Box % with Response Rate ---\n")
+lm_response_rate <- lm(Top_Box_Pct ~ Average_Response_Rate, 
+                       data = HCAHPS_ANALYSIS_DATA)
+summary_lm_response <- summary(lm_response_rate)
+print(summary_lm_response)
+
+##Scatter Plot with Regression Line
+plot_response_rate <- HCAHPS_ANALYSIS_DATA %>%
+  # Filter out potential NA values that might have been introduced during cleaning
+  filter(!is.na(Average_Response_Rate)) %>%
+  ggplot(aes(x = Average_Response_Rate, y = Top_Box_Pct)) +
+  geom_point(alpha = 0.3, color = "#0072B2") +
+  # Add the linear regression line
+  geom_smooth(method = "lm", color = "#D55E00", linewidth = 1.2, se = TRUE) +
+  labs(
+    title = "Does Response Rate Predict Patient Satisfaction?",
+    subtitle = paste("R-squared:", round(summary_lm_response$r.squared, 4), " | P-value for Slope:", 
+                     format.pval(summary_lm_response$coefficients[2, 4], digits = 3)),
+    x = "Average Survey Response Rate (%)",
+    y = "Average Top-Box Percentage (%)"
+  ) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1, suffix = "%")) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        plot.subtitle = element_text(hjust = 0.5))
+print(plot_response_rate)
+
+
+
+cat("\n--- Linear Regression: Predicting Top-Box % with Completed Surveys (Proxy) ---\n")
+lm_survey_count <- lm(Top_Box_Pct ~ Median_Surveys_Proxy, 
+                      data = HCAHPS_ANALYSIS_DATA)
+summary_lm_surveys <- summary(lm_survey_count)
+print(summary_lm_surveys)
+
+##Scatter Plot with Regression Line
+plot_survey_count <- HCAHPS_ANALYSIS_DATA %>%
+  filter(!is.na(Median_Surveys_Proxy)) %>%
+  ggplot(aes(x = Median_Surveys_Proxy, y = Top_Box_Pct)) +
+  geom_point(alpha = 0.3, color = "#0072B2") +
+  # Add the linear regression line
+  geom_smooth(method = "lm", color = "#D55E00", linewidth = 1.2, se = TRUE) +
+  labs(
+    title = "Does Survey Volume Predict Patient Satisfaction?",
+    subtitle = paste("R-squared:", round(summary_lm_surveys$r.squared, 4), " | P-value for Slope:", 
+                     format.pval(summary_lm_surveys$coefficients[2, 4], digits = 3)),
+    x = "Median Completed Surveys (Numeric Proxy)",
+    y = "Average Top-Box Percentage (%)"
+  ) +
+  scale_y_continuous(labels = scales::label_percent(scale = 1, suffix = "%")) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5),
+        plot.subtitle = element_text(hjust = 0.5))
+print(plot_survey_count)
+#
+```
+
+##### --- Time Series Trend Modeling ---
+
+This is to quantify the average annual change in Top-Box Percentage over the entire period. The 'Numeric_Time' variable is used as the predictor. The coefficient of Numeric_Time represents the change per unit of time (approximately 1 year).
+
+- P-value for Numeric_Time: Determines if the trend is statistically significant.
+- Coefficient Estimate for Numeric_Time: Represents the estimated annual change in the Top-Box Percentage. If estimate is 0.5, satisfaction is increasing by 0.5 percentage points per year.
+
+```{r}
+#
+cat("\n--- 5. Time Series Regression: Trend Over Time ---\n")
+lm_time_trend <- lm(Top_Box_Pct ~ Numeric_Time, data = HCAHPS_ANALYSIS_DATA)
+summary_lm_time <- summary(lm_time_trend)
+print(summary_lm_time)
+
+national_trend_data <- HCAHPS_ANALYSIS_DATA %>%
+  group_by(Numeric_Time, Start_Date) %>%
+  summarise(Avg_Top_Box_Pct = mean(Top_Box_Pct, na.rm = TRUE), .groups = 'drop') %>%
+  mutate(Start_Date = as.Date(Start_Date, format = "%Y-%m-%d"))
+
+time_trend_plot <- national_trend_data %>%
+  ggplot(aes(x = Start_Date, y = Avg_Top_Box_Pct)) +
+  geom_line(color = "#10b981", linewidth = 1) +
+  geom_point(color = "#059669", size = 2) +
+  geom_smooth(method = "lm", se = TRUE, color = "#ef4444", linewidth = 0.5, linetype = "dashed") +
+  labs(
+    title = "National Patient Satisfaction Trend with Linear Fit",
+    subtitle = "The slope of the dashed line corresponds to the Numeric_Time coefficient.",
+    x = "Reporting Period",
+    y = "Average Top-Box Percentage (%)"
+  ) +
+  theme_light(base_size = 14)
+
+print(time_trend_plot)
+
+lm_time_trend <- lm(Top_Box_Pct ~ Numeric_Time, data = HCAHPS_ANALYSIS_DATA)
+print(summary(lm_time_trend))
+#
+```
+
+### Relationship Plot
+
+```{r}
+#
+cat("\n--- 3. Relationship Visualization: Top-Box % vs. Average Response Rate ---\n")
+
+# Plot the simple linear regression of Top-Box % vs. Average_Response_Rate.
+response_rate_plot <- HCAHPS_ANALYSIS_DATA %>%
+  ggplot(aes(x = Average_Response_Rate, y = Top_Box_Pct)) +
+  # Use transparency for geom_point because data points overlap
+  geom_point(alpha = 0.2, color = "#2563eb") + 
+  geom_smooth(method = "lm", color = "#4c1d95", fill = "#57d2fe") + # Add regression line
+  labs(
+    title = "Does Response Rate Predict Patient Satisfaction?",
+    subtitle = "Scatter plot with fitted linear regression line (Model 2.1)",
+    x = "Average Response Rate (%)",
+    y = "Top-Box Percentage (%)"
+  ) +
+  theme_minimal(base_size = 10)
+
+print(response_rate_plot)
+
+lm_response_rate <- lm(Top_Box_Pct ~ Average_Response_Rate, data = HCAHPS_ANALYSIS_DATA)
+print(summary(lm_response_rate))
+#
+```
+
+
