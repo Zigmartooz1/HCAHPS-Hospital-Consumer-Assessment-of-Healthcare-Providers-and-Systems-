@@ -1,10 +1,24 @@
 ---
 title: "HCAHPS (Hospital Consumer Assessment of Healthcare Providers and Systems)"
-author: "Martins O."
-date: "`r Sys.Date()`"
-output:
-  word_document: default
-  pdf_document: default
+author: by Martins O.
+output: html_notebook
+---
+
+<style type="text/css">
+body{ /* Normal text */
+  font-family: Helvetica, Arial, sans-serif;
+  }
+h1, h2, h3, h4, h5, h6 { /* Headers */
+  font-family: "Times New Roman", Times, serif;
+  }
+code.r{ /* R code blocks */
+  font-family: "Courier New", Courier, monospace;
+  }
+pre { /* Code block spacing */
+  font-family: "Courier New", Courier, monospace;
+  }
+</style>
+
 ---
 
 Data source: https://mavenanalytics.io/data-playground/hcahps-patient-survey
@@ -41,7 +55,6 @@ _About 5–10% of cells contain missing values, mostly in hospitals with low res
 #Install and Load Required Packages
 #install.packages("tidyverse")
 library(tidyverse)
-library(tinytex)
 
 #Import dataset
 df_responses <- read_csv("C:/Users/DELL XPS 13/Downloads/HCAHPS+Patient+Survey/data_tables/responses.csv")
@@ -56,7 +69,7 @@ cat("--- Data Loading Complete ---\n")
 #
 ```
 
-##### Summary of imported datasets
+###### Summary of imported datasets
 
 ```{r}
 #
@@ -79,7 +92,7 @@ print(dims_table)
 #
 ```
 
-##### Data Cleaning (1)
+###### Data Cleaning (1)
 ```{r}
 #
 df_analysis <- df_state_results %>%
@@ -111,7 +124,7 @@ HCAHPS_ANALYSIS_DATA <- df_analysis
 
 ```
 
-##### Data Cleaning (2)
+###### Data Cleaning (2)
 
 ```{r}
 #
@@ -199,7 +212,7 @@ print(avg_by_region)
 ```
 
 
-##### Visualization: Performance Comparisons
+###### Visualization: Performance Comparisons
 
 ```{r}
 #
@@ -272,7 +285,7 @@ print(plot_state_performance)
 #
 ```
 
-##### Trend over Time for Select Measures
+###### Trend over Time for Select Measures
 
 ```{r}
 #
@@ -332,7 +345,7 @@ cat("\n--- EDA Complete ---\n")
 #
 ```
 
-### 3. Statistical Modeling
+### 4. Statistical Modeling
 ```{r}
 #install.packages("lme4")
 #install.packages("car")
@@ -434,7 +447,10 @@ cat("\n--- Linear Regression: Predicting Top-Box % with Response Rate ---\n")
 lm_response_rate <- lm(Top_Box_Pct ~ Average_Response_Rate, 
                        data = HCAHPS_ANALYSIS_DATA)
 summary_lm_response <- summary(lm_response_rate)
-print(summary_lm_response)
+print(kable(summary_lm_response$coefficients,
+            caption = "Linear Regression: Top-Box % Explained by Average Response Rate",
+            format = "pipe",
+            digits = 4))
 
 ##Scatter Plot with Regression Line
 plot_response_rate <- HCAHPS_ANALYSIS_DATA %>%
@@ -462,7 +478,10 @@ cat("\n--- Linear Regression: Predicting Top-Box % with Completed Surveys (Proxy
 lm_survey_count <- lm(Top_Box_Pct ~ Median_Surveys_Proxy, 
                       data = HCAHPS_ANALYSIS_DATA)
 summary_lm_surveys <- summary(lm_survey_count)
-print(summary_lm_surveys)
+print(kable(summary_lm_surveys$coefficients,
+            caption = "Linear Regression: Top-Box % Explained by Median Completed Surveys (Proxy)",
+            format = "pipe",
+            digits = 4))
 
 ##Scatter Plot with Regression Line
 plot_survey_count <- HCAHPS_ANALYSIS_DATA %>%
@@ -493,7 +512,6 @@ This is to quantify the average annual change in Top-Box Percentage over the ent
 - Coefficient Estimate for Numeric_Time: Represents the estimated annual change in the Top-Box Percentage. If estimate is 0.5, satisfaction is increasing by 0.5 percentage points per year.
 
 ```{r}
-#
 cat("\n--- 5. Time Series Regression: Trend Over Time ---\n")
 lm_time_trend <- lm(Top_Box_Pct ~ Numeric_Time, data = HCAHPS_ANALYSIS_DATA)
 summary_lm_time <- summary(lm_time_trend)
@@ -521,13 +539,11 @@ print(time_trend_plot)
 
 lm_time_trend <- lm(Top_Box_Pct ~ Numeric_Time, data = HCAHPS_ANALYSIS_DATA)
 print(summary(lm_time_trend))
-#
 ```
 
 ### Relationship Plot
 
 ```{r}
-#
 cat("\n--- 3. Relationship Visualization: Top-Box % vs. Average Response Rate ---\n")
 
 # Plot the simple linear regression of Top-Box % vs. Average_Response_Rate.
@@ -548,7 +564,9 @@ print(response_rate_plot)
 
 lm_response_rate <- lm(Top_Box_Pct ~ Average_Response_Rate, data = HCAHPS_ANALYSIS_DATA)
 print(summary(lm_response_rate))
-#
+```
+
+```{r}
 ```
 
 
